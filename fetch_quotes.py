@@ -3,7 +3,7 @@ import time
 import sqlite3
 
 conn = sqlite3.connect('quotes.db', timeout=30)
-conn.execute('CREATE TABLE IF NOT EXISTS quotes (ts TEXT, instrument TEXT, bid REAL, ask REAL)')
+conn.execute('CREATE TABLE IF NOT EXISTS quotes (ts TEXT, instrument TEXT, bid REAL, ask REAL, underlying_price REAL, mark_price REAL, mark_iv REAL)')
 conn.commit()
 
 while True:
@@ -35,8 +35,8 @@ while True:
     try:
 
         for option in quoted:
-            conn.execute('INSERT INTO quotes (ts, instrument, bid, ask) VALUES (?, ?, ?, ?)',
-                         (ts, option['instrument_name'], option['bid_price'], option['ask_price']))
+            conn.execute('INSERT INTO quotes (ts, instrument, bid, ask, underlying_price, mark_price, mark_iv) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                         (ts, option['instrument_name'], option['bid_price'], option['ask_price'], option['underlying_price'], option['mark_price'], option['mark_iv']))
 
         conn.commit()
    
