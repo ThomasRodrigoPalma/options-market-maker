@@ -1,2 +1,3 @@
 c-practice/hello
-venv/quotes.db
+venv/
+*.db
