@@ -2,7 +2,7 @@ import requests
 import time
 import sqlite3
 
-conn = sqlite3.connect('quotes.db')
+conn = sqlite3.connect('quotes.db', timeout=30)
 conn.execute('CREATE TABLE IF NOT EXISTS quotes (ts TEXT, instrument TEXT, bid REAL, ask REAL)')
 conn.commit()
 
@@ -32,11 +32,20 @@ while True:
 
     ts = time.strftime('%Y-%m-%d %H:%M:%S')
 
-    for option in quoted:
-        conn.execute('INSERT INTO quotes (ts, instrument, bid, ask) VALUES (?, ?, ?, ?)',
-                     (ts, option['instrument_name'], option['bid_price'], option['ask_price']))
+    try:
 
-    conn.commit()
+        for option in quoted:
+            conn.execute('INSERT INTO quotes (ts, instrument, bid, ask) VALUES (?, ?, ?, ?)',
+                         (ts, option['instrument_name'], option['bid_price'], option['ask_price']))
+
+        conn.commit()
+   
+    except sqlite3.OperationalError as e:
+
+        print(f"Database error: {e}")
+        conn.rollback()
+        time.sleep(5)
+        continue
 
     print(f"Number of options in total: {len(options)}")
     print(f"Number of quoted options: {len(quoted)}")
