@@ -67,6 +67,17 @@ def gamma(F, K, T, sigma):
     gamma = NormalDist().pdf(d1) / (F * sigma * math.sqrt(T))
     return gamma
 
+def theta(F, K, T, sigma):
+
+    if T <= 0 or sigma <= 0 or F <= 0 or K <= 0:
+    
+            raise ValueError("Time to expiration, volatility, forward price, and strike price must be positive.")
+
+    d1 = d_1(F, K, T, sigma)
+    theta_year = - (F * NormalDist().pdf(d1) * sigma) / (2 * math.sqrt(T))
+    theta_daily = theta_year / 365
+    return theta_daily
+
 if __name__ == "__main__":
 
     test = black76(100, 100, 1, 0.2, 'C')
@@ -84,5 +95,9 @@ if __name__ == "__main__":
 
     for F in [50, 100, 200]:
         print(f"F={F}: call delta = {delta(F, 100, 1, 0.2, 'C'):.4f}")
+
     for F in [50, 100, 200]:
         print(f"F={F}: gamma = {gamma(F, 100, 1, 0.2):.6f}")
+
+    for T in [1, 0.25, 0.02]:
+        print(f"T={T}: theta per day = {theta(100, 100, T, 0.2):.6f}")
