@@ -10,14 +10,15 @@ while True:
     print(f"--- {time.strftime('%H:%M:%S')} ---")
     try:
         response = requests.get('https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=BTC&kind=option', timeout = 2)
+        data = response.json()
+
     except requests.exceptions.RequestException as e:
 
-        print(f"An error occurred: {e}")
+        print(f"{type(e).__name__}: {e}")
 
         time.sleep(5)
         continue
 
-    data = response.json()
     if 'result' not in data:
         print(f"Unexpected response format: {data}")
         time.sleep(5)
