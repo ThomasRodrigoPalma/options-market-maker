@@ -11,14 +11,20 @@ I'm building a simple options market maker on Deribit (BTC options) from scratch
 - Git/GitHub: version control
 
 ## Roadmap
-0. Setup: tools, Git, GitHub
-1. Data: collect Deribit option quotes into SQLite
-2. Pricing: Black-Scholes, implied volatility, Greeks
-3. Simulator: replay recorded data, fills, P&L
-4. Strategy + risk: quoting, delta hedging, risk limits
-5. Speed: rewrite the pricer in C/C++
-6. Paper trading on Deribit testnet
-7. Write-up: results and lessons
+
+- [x] **0. Setup:** tools, Git, GitHub
+- [x] **1. Data:** collector pulling Deribit BTC option quotes into SQLite every 5 s (passed a 24h run without crashing, ~30M rows)
+- [ ] **2. Pricing:** Black-76 pricer, implied vol (Newton with bisection fallback), Greeks, vol smile *(in progress)*
+- [ ] **3. Simulator:** replay recorded data, fill model, P&L
+- [ ] **4. Strategy + risk:** quoting, delta hedging with the perpetual, risk limits, kill switch
+- [ ] **5. Speed:** rewrite the pricer in C++
+- [ ] **6. Paper trading** on Deribit testnet
+- [ ] **7. Write-up:** results and lessons
 
 ## Status
-Phase 0 done, starting Phase 1 (Data).
+
+**Phase 2 (Pricing), almost done.**
+- Implied vol checked against Deribit's `mark_iv` on a live snapshot: **median difference 0.003 vol points** across 405 OTM options
+- Delta, gamma, vega and theta implemented and tested
+- First risk report: total Greeks and the delta hedge for a position, on live data
+- Next: the vol smile per expiry
