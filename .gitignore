@@ -1,3 +1,4 @@
 c-practice/hello
 venv/
 *.db
+__pycache__/
