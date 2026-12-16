@@ -5,6 +5,7 @@ import sqlite3
 conn = sqlite3.connect('quotes.db', timeout=30)
 conn.execute('CREATE TABLE IF NOT EXISTS quotes (ts TEXT, instrument TEXT, bid REAL, ask REAL, underlying_price REAL, mark_price REAL, mark_iv REAL)')
 conn.commit()
+last_ts = None
 
 while True:
     print(f"--- {time.strftime('%H:%M:%S')} ---")
@@ -32,6 +33,9 @@ while True:
             quoted.append(option)
 
     ts = time.strftime('%Y-%m-%d %H:%M:%S')
+    if ts == last_ts:
+        raise SystemExit(f"Clock frozen at {ts}. Run wsl --shutdown and restart.")
+    last_ts = ts
 
     try:
 
