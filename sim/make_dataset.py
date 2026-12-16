@@ -9,7 +9,7 @@ conn = sqlite3.connect("quotes.db", timeout=30)
 
 # All timestamps
 print("Scanning timestamps...")
-rows = conn.execute("SELECT DISTINCT ts FROM quotes ORDER BY ts").fetchall() # fetchall() gives a list of 1-item tuples: [('2026-12-14 11:00:03',), ...]. row[0] pulls the string out of each
+rows = conn.execute("SELECT DISTINCT ts FROM quotes WHERE underlying_price IS NOT NULL ORDER BY ts").fetchall() # fetchall() gives a list of 1-item tuples: [('2026-12-14 11:00:03',), ...]. row[0] pulls the string out of each
 ts_strings = [row[0] for row in rows]
 
 # To datetime: Text cannot be substracted, but datetimes can
@@ -66,7 +66,3 @@ print(f"sim.db: {n_rows} rows, {n_snaps} snapshots, {n_rows / n_snaps:.1f} rows 
 
 # Close
 conn.close()
-
-
-
-
