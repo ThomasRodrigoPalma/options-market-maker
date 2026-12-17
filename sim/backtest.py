@@ -5,10 +5,11 @@ from replay import snapshots
 DB = "sim/sim.db"
 TEST = "BTC-25JUN27-40000-P"
 TICK = 0.0005                     
-HALF_SPREAD = 0.0005
+HALF_SPREAD = 0.001
 LIMIT = 10
 FEE_RATE = 0.0003
 FEE_CAP = 0.125
+SKEW = 0.0005 # BTC we shift our quotes per contract held. How hard we learn against inventory (Simple version of Avellaneda-Stoikov). Holding 2 moves both quotes 1 tick
 
 def round_down(x, tick):
 
@@ -18,11 +19,12 @@ def round_up(x, tick):
 
     return math.ceil(x /tick - 1e-9) * tick
 
-def make_quotes(bid_mkt, ask_mkt, h):
+def make_quotes(bid_mkt, ask_mkt, h, position): # Add inventory-aware
 
     fv = (bid_mkt + ask_mkt) / 2
-    my_bid = round_down(fv - h, TICK)          
-    my_ask = round_up(fv + h, TICK)             
+    r = fv - SKEW * position # Reservation price: Our FV given what we hold
+    my_bid = round_down(r - h, TICK)          
+    my_ask = round_up(r + h, TICK)             
     return fv, my_bid, my_ask
 
 def to_ticks(p):
@@ -46,6 +48,7 @@ if __name__ == "__main__":
     fees = 0.0
     mtm = 0.0
     last_F = None
+    max_abs_pos = 0
 
     for ts, snap in snapshots(conn):
         quote = snap.get(TEST)
@@ -66,6 +69,7 @@ if __name__ == "__main__":
                 f = fee(my_bid)
                 fees += f
                 cash -= f
+                print(f"  FILL {ts} BUY  @ {my_bid:.4f} (${my_bid*F:,.0f}) | mid {prev_fv:.4f} | pos {position:+d} | cash {cash:+.4f}")
             if to_ticks(bid) >= to_ticks(my_ask) and position > -LIMIT:
                 position -= 1            # someone bought from us
                 cash += my_ask           # we received our ask
@@ -74,9 +78,12 @@ if __name__ == "__main__":
                 f = fee(my_ask)
                 fees += f
                 cash -= f
+                print(f"  FILL {ts} SELL @ {my_ask:.4f} (${my_ask*F:,.0f}) | mid {prev_fv:.4f} | pos {position:+d} | cash {cash:+.4f}")
+
+        max_abs_pos = max(max_abs_pos, abs(position))
 
         # 2) post new quotes for the next frame
-        fv, my_bid, my_ask = make_quotes(bid, ask, HALF_SPREAD)
+        fv, my_bid, my_ask = make_quotes(bid, ask, HALF_SPREAD, position)
         prev_fv = fv                     # NEW
         mtm = cash + position * fv            # NEW
 
@@ -84,7 +91,7 @@ if __name__ == "__main__":
             print(f"{ts} | pos {position:+d} | MTM {mtm:+.4f} | spread {spread_pnl:+.4f} | fees {fees:.4f}")
 
     inventory = mtm - spread_pnl + fees  # NEW
-    print(f"Frames {n}, missing {missing}, buys {buys}, sells {sells}, final pos {position}")
+    print(f"Frames {n}, missing {missing}, buys {buys}, sells {sells}, final pos {position}, max |pos| {max_abs_pos}")
     for name, v in [("MTM", mtm), ("Spread", spread_pnl), ("Inventory", inventory), ("Fees", -fees)]:
         print(f"{name:10s} {v:+.4f} BTC  (${v * last_F:+,.0f})")
     conn.close()
