@@ -37,14 +37,17 @@ class Health: # We define a class because we must remember counts between messag
         else:
             self.other += 1
         
-        if recv_ns - self.last_report_ns >= self.every_ns: # We ask: "has a full minute passed since the last report?", using the message's own arrival time
-            self._report(recv_ns) # We print and save the line
+    def tick(self, now_ns): # We implement a clock check. The timer task will call it every 5 seconds with the current time, whether messages came in or not
 
-    def _report(self, now_ns): # An internal helper, called from count when a minute has passed. now_ns is the arrival time of the message that triggered it
+        if now_ns - self.last_report_ns >= self.every_ns: # we ask if a minute has passed
+            self._report(now_ns) # We print the line and save
 
-        elapsed_s = (now_ns - self.last_report_ns) / 1e9 # Measures how long this window really lasted, in seconds. Its a bit over 60, because we only notice the minute is up when the next message arrives
+    def _report(self, now_ns): # An internal helper, called from tick when a minute has passed. now_ns is the current time given by the clock
+
+        elapsed_s = (now_ns - self.last_report_ns) / 1e9 # Measures how long this window really lasted, in seconds. Its a bit over 60, because we only notice the minute is up when the next tick runs (up to 5 s late)
         t = datetime.fromtimestamp(now_ns / 1e9, tz=timezone.utc) # Turns nanoseconds into a UTC date/time (we do the same as in the writer)
         gaps = self.gaps.gaps if self.gaps else None # Reads the GapDetector's total gap count, or None if we didnt give it one
+        silent_s = (now_ns - self.last_msg_ns) / 1e9 if self.last_msg_ns else None # We compute seconds since the last message arrived. If no message has ever arrived, its None
         rec = { # We start a dict with everything for this minute, so that it can be saved as one JSON line
             "ts": t.isoformat(timespec="seconds"), # time as text: 2026-12-19T14:36:02+00:00
             "secs": round(elapsed_s, 1), # real window length, rounded to 0.1s
@@ -55,6 +58,7 @@ class Health: # We define a class because we must remember counts between messag
             "other": self.other,
             "mb": round(self.bytes / 1e6, 2), # raw size in megabytes, before compression
             "gaps": gaps, # Total gaps found so far (its cumulative, not per minute)
+            "silent_s": round(silent_s, 1) if silent_s is not None else None, # We save it in the JSON line, rounded to 0.1s (or None)
         }
 
         with open(self.log_path, "ab") as f: # opens a health.jsonl to add at the end, in bytes. One write per minute is cheap, so we open and close each time, like _log in gaps
@@ -62,7 +66,10 @@ class Health: # We define a class because we must remember counts between messag
 
         print(f"{t:%H:%M:%S} UTC  msgs={self.msgs} ({rec['per_s']}/s)  "
               f"book={self.book} trades={self.trades} other={self.other}  "
-              f"MB={rec['mb']}  gaps={gaps}")
+              f"MB={rec['mb']}  gaps={gaps}  silent={rec['silent_s']}s")
+
+        if silent_s is None or silent_s > 30: # We check whethe the feed has been quiet for more than 30 seconds (heartbeat alone is 10 seconds, so if nothing came in 30 seconds, it means something is broken)
+            print(f"WARNING: no messages for {rec['silent_s']} s") # We print it so that we can catch it immediately
 
         self._reset() # zeroes the counter for the next minute
         self.last_report_ns = now_ns # starts the next minute's clock from now
@@ -80,11 +87,19 @@ if __name__ == "__main__":                       # run this test only when healt
     def on_message(raw, recv_ns):                # the single callback ws_conn calls for every message
         writer.write(raw, recv_ns)               # 1) save FIRST, so the data is on disk even if a later step crashes
         gaps.check(raw, recv_ns)                 # 2) check the book's change_id chain for missing updates
-        health.count(raw, recv_ns)               # 3) count it, and print/save a report once 10 s have passed
+        health.count(raw, recv_ns)               # 3) count it (the clock task does the reporting now)
+
+    async def clock(every_s=5):                  # the timer: a small async task that runs next to the connection
+        while True:                              # forever
+            await asyncio.sleep(every_s)         # wait 5 s without blocking the connection
+            health.tick(time.time_ns())          # ask "has the report interval passed?" using the real clock
+
+    async def main():                            # one function that starts both tasks
+        await asyncio.gather(run(channels, on_message), clock())   # run the connection and the clock at the same time
 
     channels = ["book.BTC-PERPETUAL.100ms", "trades.option.BTC.100ms"]   # 2 small test channels: perp order book + all BTC option trades
     try:                                         # start the part that can be stopped with Ctrl+C
-        asyncio.run(run(channels, on_message))   # connect and run forever, sending each message to on_message
+        asyncio.run(main())                      # start main(): connection + clock together
     except KeyboardInterrupt:                    # you pressed Ctrl+C
         print("stopped by user")                 # stop cleanly instead of showing a long error
     finally:                                     # always runs, whether stopped by Ctrl+C or by a crash
