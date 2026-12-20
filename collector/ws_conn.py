@@ -1,14 +1,25 @@
 import asyncio
 import json
 import time
+import orjson
+from pathlib import Path
 from websockets.asyncio.client  import connect  # Opens the websocket line
 from websockets.exceptions import ConnectionClosed, InvalidHandshake # The Error raised when the line dies
-from config import WS_URL # Deribit address from config.py
+from config import WS_URL, DATA_DIR # Deribit address from config.py
 
 BATCH = 50
 HEARTBEAT_S = 10
 MAX_BACKOFF = 60
 SUBSCRIBE_GAP = 0.4
+EVENTS = Path(DATA_DIR) / "events.jsonl" # Where the log goes: data/raw/events.jsonl. Its defined once at the top so every connection writes to the same file
+
+def log_event(conn, kind, detail=""): # Saves one event. conn is "A" or "B", kind is "connected/disconnected"/etc., and detail is any extra text
+    rec = {"ts_ns": time.time_ns(), "conn": conn, "kind": kind, "detail": detail} # we build the line. ts_ns uses the same clock as recv_ns on messages, so the sim can line them exactly
+    EVENTS.parent.mkdir(parents=True, exist_ok=True) # creates the folder if it doesnt exist
+    with open(EVENTS, "ab") as f: # appends in bytes, so old events are never erased (same as gaps.jsonl)
+        f.write(orjson.dumps(rec) + b"\n") # writes one JSON per line
+    print(time.strftime("%H:%M:%S"), f"event: {conn} {kind} {detail}") # we show it live too
+
 
 async def subscribe(ws, channels):     # Subscribe to all channels, one BATCH at a time, pausing between requests
 
@@ -59,7 +70,7 @@ async def resub_worker(ws, queue): # helper that lives next to one connection an
         print(time.strftime("%H:%M:%S"), f"repair: re-subscribed {channel}") # so we can see each repair live
         await asyncio.sleep(0.2) # at most 5 repairs per second, so 24 new options at 08:00 cant burst 48b requests at Deribit at once
 
-async def run(channels, on_message, resub=None):   # Connect, subscribe, pass every message to on_message. Reconnect forever. on_message is a callback: whatever function we pass in gets called for every message. resub=None is a new optional input: the queue. Connection B gets no queue, because it has no option books
+async def run(channels, on_message, resub=None, name="?"):   # Connect, subscribe, pass every message to on_message. Reconnect forever. on_message is a callback: whatever function we pass in gets called for every message. resub=None is a new optional input: the queue. Connection B gets no queue, because it has no option books. ? is a new optional input: the connection's name. ? is the default, so the old test in ws_conn.py still runs
 
     backoff = 1 # How many seconds to wait before next reconnect. Starts at 1
     while True: # Loop forever. Each round = one connection attempt.
@@ -68,6 +79,7 @@ async def run(channels, on_message, resub=None):   # Connect, subscribe, pass ev
                 await set_heartbeat(ws) 
                 await subscribe(ws, channels)
                 print(time.strftime("%H:%M:%S"), f"connected, {len(channels)} channels") # Current time as text, so we can see exactly when it connected or dropped
+                log_event(name, "connected", f"{len(channels)} channels") # Marks the moment data becomes valid: subscribed and flowing
                 backoff = 1
                 worker = None # means no helper by default
                 if resub is not None: 
@@ -83,9 +95,11 @@ async def run(channels, on_message, resub=None):   # Connect, subscribe, pass ev
                         worker.cancel()
 
             print(time.strftime("%H:%M:%S"), "connection closed by server")
+            log_event(name, "disconnected", "closed by server") # Marks the moment data stops being valid, with the reason (e.g. ConnectionClosedError: keepalive ping timeout)
 
         except (ConnectionClosed, InvalidHandshake, OSError) as e:
             print(time.strftime("%H:%M:%S"), f"{type(e).__name__}: {e}")
+            log_event(name, "disconnected", f"{type(e).__name__}: {e}")
 
         print(f"reconnecting in {backoff} s")
         await asyncio.sleep(backoff)

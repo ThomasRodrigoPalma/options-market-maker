@@ -4,7 +4,7 @@ import asyncio
 import time
 from config import CURRENCY, BOOK_INTERVAL
 from instruments import fetch_options
-from ws_conn import run
+from ws_conn import run, log_event
 from writer import Writer
 from gaps import GapDetector
 from health import Health
@@ -62,17 +62,19 @@ async def main(writer): # Is the whole collector. Builds the channel lists and t
         health.count(raw, recv_ns) # counts it
 
     await asyncio.gather( # starts the 4 tasks together and waits on all of them, forever
-        run(books, on_message, resub=repair_q), # is connection A, the option books. We give the same queue to connection A, so its worker takes out what the detector puts in
-        run(others, on_message), # is connectrion B: trades, perp, index
+        run(books, on_message, resub=repair_q, name="A"), # is connection A, the option books. We give the same queue to connection A, so its worker takes out what the detector puts in
+        run(others, on_message, name="B"), # is connectrion B: trades, perp, index
         clock(health), # is the timer
-        refresh(books, repair_q) 
+        refresh(books, repair_q), 
     )
 
 if __name__ == "__main__":
     writer = Writer() # We create the saver outside main, so we still hold it after main stops
+    log_event("all", "started") # Marks when the whole collector began. Anything before it, since the last "stopped", is a hole
     try: 
         asyncio.run(main(writer)) # we start the event loop and runs the whole collector until something stops it
     except KeyboardInterrupt:
         print("stopped by user")
     finally:
+        log_event("all", "stopped") # is inside finally, so its written on Ctrl+C and on a crash. A stop with no matching "stopped" line in the morning means the PC itself died (power, sleep, Windows Update) 
         writer.close() # flushes and closes the current .zst file. Without it, the last few seconds are lost and the file cant be fully read back (zstd needs its end maker)
