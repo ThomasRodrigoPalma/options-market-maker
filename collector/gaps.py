@@ -5,7 +5,7 @@ from config import DATA_DIR # We take the data folder name ("data/raw") from con
 
 class GapDetector: # Start the blueprint of our checker 
 
-    def __init__(self, base_dir=DATA_DIR): # Set up, run automatically on GapDetector(). When we write gaps = GapDetector(), Python runs it once to set up the checker's memory(where to log, the empty id dict, and counters at zero), so that check() finds everything ready
+    def __init__(self, base_dir=DATA_DIR, on_gap=None): # Set up, run automatically on GapDetector(). When we write gaps = GapDetector(), Python runs it once to set up the checker's memory(where to log, the empty id dict, and counters at zero), so that check() finds everything ready. one_gap=None added as a new optional input: a function to call when a gap is found, None by default, so my old tests still work without it
  
         self.log_path = Path(base_dir) / "gaps.jsonl" # Remember where the gap log goes: data/raw/gaps.json
         self.log_path.parent.mkdir(parents=True, exist_ok=True) # create data/raw/ if it does not exist
@@ -13,6 +13,7 @@ class GapDetector: # Start the blueprint of our checker
         self.checked = 0 # counter of book messages that have been checked
         self.gaps = 0 # Gaps found so far
         self.no_snapshot = 0 # Changes that came before any snapshot
+        self.on_gap = on_gap # Stores that function so check can use it later
 
     def check(self, raw, recv_ns): # For each book message, we compare "the version it says came before" with "the version we last saw for that book", and log it if they differ
 
@@ -38,6 +39,8 @@ class GapDetector: # Start the blueprint of our checker
         elif prev != last: # Else if the ids dont match, so gap: count and log it
             self.gaps += 1
             self._log("gap", name, last, prev, recv_ns)
+            if self.on_gap is not None: # only asks for a repair if someone gave us a function
+                self.on_gap(msg["params"]["channel"]) # calls it with the fulll channel name: book.BTC-25JUN27-40000-P.100ms. We send the channel and not the instrument name, because we need to re-subscribe to the channel
 
         self.last_id[name] = data["change_id"] # We always store the new change_id, so the next message is checked against it. After a gap we cant repair the book here, but we still follow the chain to support future gaps
 

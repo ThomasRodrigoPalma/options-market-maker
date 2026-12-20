@@ -32,7 +32,8 @@ async def main(writer): # Is the whole collector. Builds the channel lists and t
     books, others = build_channels() 
     print(f"{len(books)} option books + {len(others)} other channels")
 
-    gaps = GapDetector() # is one checker for all books. It tracks each instrument's chenge_id chain separately inside
+    repair_q = asyncio.Queue() # we create the waiting line for broken books. Its created inside main, because an asyncio queue must belong to the running event loop
+    gaps = GapDetector(on_gap=repair_q.put_nowait) # We give the GapDetector the queue's "drop a name in" function. we add no () as we want to hand over the function itself, so the detector can call it later. put_nowait adds without waiting, which is what we need, since check is a normal function and cant await
     health = Health(gaps=gaps, every_s=60) # report every 60 seconds
 
     def on_message(raw, recv_ns): # is the single callback that both connections call
@@ -42,7 +43,7 @@ async def main(writer): # Is the whole collector. Builds the channel lists and t
         health.count(raw, recv_ns) # counts it
 
     await asyncio.gather( # starts the 3 tasks together and waits on all of them, forever
-        run(books, on_message), # is connection A, the option books
+        run(books, on_message, resub=repair_q), # is connection A, the option books. We give the same queue to connection A, so its worker takes out what the detector puts in
         run(others, on_message), # is connectrion B: trades, perp, index
         clock(health), # is the timer
     )

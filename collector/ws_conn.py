@@ -42,7 +42,23 @@ async def handle_heartbeat(ws, msg): # Caleed for every message. Most arent hear
         await ws.send(json.dumps(reply))              # "yes, I'm here"
     return True
 
-async def run(channels, on_message):   # Connect, subscribe, pass every message to on_message. Reconnect forever. on_message is a callback: whatever function we pass in gets called for every message
+async def resub_worker(ws, queue): # helper that lives next to one connection and repairs book on it
+
+    n = 0 #count repairs, so each request gets its own id
+    while True: # keeps going as long as the connection lives
+        channel = await queue.get() # waits until a channel name is in the queue
+        n += 1 # one more repair
+        for method in ("public/unsubscribe", "public/subscribe"): # we send 2 requests: first unsubscribe, then subscribe
+            request = {                  # we build the same kind of request as in subscribe(), but with just one channel
+                "jsonrpc": "2.0",
+                "id": 5000 + n,
+                "method": method,
+                "params": {"channels": [channel]},
+            }
+            await ws.send(json.dumps(request)) # sends it
+        print(time.strftime("%H:%M:%S"), f"repair: re-subscribed {channel}") # so we can see each repair live
+
+async def run(channels, on_message, resub=None):   # Connect, subscribe, pass every message to on_message. Reconnect forever. on_message is a callback: whatever function we pass in gets called for every message. resub=None is a new optional input: the queue. Connection B gets no queue, because it has no option books
 
     backoff = 1 # How many seconds to wait before next reconnect. Starts at 1
     while True: # Loop forever. Each round = one connection attempt.
@@ -51,13 +67,19 @@ async def run(channels, on_message):   # Connect, subscribe, pass every message 
                 await set_heartbeat(ws) 
                 await subscribe(ws, channels)
                 print(time.strftime("%H:%M:%S"), f"connected, {len(channels)} channels") # Current time as text, so we can see exactly when it connected or dropped
-                backoff = 1 # Good connection, so we reset the wait
-
-                async for raw in ws: # raw is the msg text. This is the wait for each msg
-                    recv_ns = time.time_ns() # Arrival time
-                    msg = json.loads(raw) # text to dict, so that handle_heartbeat can look inside
-                    await handle_heartbeat(ws, msg) # Answers test_request and ignores everything else
-                    on_message(raw, recv_ns) # Call the callback with the original text, not the dict
+                backoff = 1
+                worker = None # means no helper by default
+                if resub is not None: 
+                    worker = asyncio.create_task(resub_worker(ws, resub)) # starts the helper in the background on this connection. Runs alongside the async for loop, taking turns
+                try: # whatever happens to the loop (normal close, an error, or Ctrl+C), the finally parts run
+                    async for raw in ws:
+                        recv_ns = time.time_ns()
+                        msg = json.loads(raw)
+                        await handle_heartbeat(ws, msg)
+                        on_message(raw, recv_ns)
+                finally:
+                    if worker is not None:
+                        worker.cancel()
 
             print(time.strftime("%H:%M:%S"), "connection closed by server")
 
