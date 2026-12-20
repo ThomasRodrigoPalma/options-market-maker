@@ -22,6 +22,12 @@ I'm building a simple options market maker on Deribit (BTC options) from scratch
   - [ ] multi-strike quoting from the SVI curve, portfolio vega management
   - [ ] risk limits and kill switch
 - [ ] **1b. Collector v2** — websockets: full order book with sizes, every trade, ms timestamps — *in progress*
+  - [x] websocket connection with heartbeat and auto-reconnect (tested with a real Wi-Fi outage)
+  - [x] hourly compressed raw files with nanosecond receive timestamps
+  - [x] order-book gap detection (change_id chain)
+  - [x] health report every minute with a "feed went silent" alarm
+  - [x] main collector: all ~1,000 BTC option books + option trades + perp book + index, on two connections
+  - [ ] gap repair, daily instrument refresh, 2-week run on a VPS
 - [ ] **3b. Simulator v2** — event-driven: queue position, latency, fills from real trades
 - [ ] **5. Speed** — pricer rewritten in C++
 - [ ] **6. Paper trading** — Deribit testnet
@@ -43,4 +49,4 @@ Done so far (`collector/`):
 - **peek.py**: reads a file back to check what was saved (222 written = 222 read in testing)
 - **gaps.py**: checks the `change_id` chain of every order book and logs any missing update; tested with a faked gap (caught) and live data (0 gaps)
 
-Next: health stats, run on all ~1,058 BTC options + trades for 2 weeks, then an event-driven backtester built on this data.
+The websocket collector now records the whole Deribit BTC options market (~40–120 messages/s, 0 gaps in first tests). Next: gap repair and daily instrument refresh, a 2-week run, then multi-strike quoting with portfolio vega.
