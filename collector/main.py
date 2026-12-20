@@ -27,6 +27,25 @@ async def clock(health, every_s=5): # Wakes up every 5s and asks health whether 
         await asyncio.sleep(every_s) # waits 5 seconds without blocking: while it sleeps, both connections keep receiving
         health.tick(time.time_ns()) # asks health if a minute passed, and it reports if so. It also raises the silent alarm
 
+async def refresh(books, repair_q, every_s=600): # Every 10 mins, we compare Deribit's live option list with ours, subscribe to the new ones through the repair queue, and keep the list current for reconnects
+
+    while True:
+        await asyncio.sleep(every_s) # waits 10 mins without blocking anything
+        try: 
+            new_books, _ = await asyncio.to_thread(build_channels) # calls our build_channels() in a separate thread. It uses urlopen, a normal blocking function, and if it ran directly, all books would freeze while it waited for the reply. to_thread lets the connections keep receiving meanwhile. new_books, _ = ... keeps the book list and ignores the "others" list (_ means I dont need this)
+        except Exception as e:
+            print(time.strftime("%H:%M:%S"), f"refresh failed: {type(e).__name__}: {e}")
+            continue # skips this round and tries again in 10 mins. A failed refresh must never kill the collector
+        added = sorted(set(new_books) - set(books)) # newly listed options (in the new list but not in ours)
+        removed = set(books) - set(new_books) # expired options (in our list but not in the new list)
+        for ch in added: # Loops over each new channel
+            repair_q.put_nowait(ch) # drops it in the queue, so connection A's worker subscribes to it and gets its snapshot
+        books[:] = new_books # replaces the contents of the list, not the list itself. run(books, ...) holds a reference to this same list object, so its next reconnect automatically uses the updated channels. A plain books = new_books would only change our local name, and run would never see it
+        if added or removed: # prints only when something changed, so it doesnt spam every 10 minutes
+            print(time.strftime("%H:%M:%S"),
+                  f"refresh: +{len(added)} new, -{len(removed)} expired, now {len(books)} books")
+
+
 async def main(writer): # Is the whole collector. Builds the channel lists and the tools, then runs both websocket connections and the clock at the same time, with every message saved, gap-checked and counted
 
     books, others = build_channels() 
@@ -42,10 +61,11 @@ async def main(writer): # Is the whole collector. Builds the channel lists and t
         gaps.check(raw, recv_ns) # checks for missing book updates
         health.count(raw, recv_ns) # counts it
 
-    await asyncio.gather( # starts the 3 tasks together and waits on all of them, forever
+    await asyncio.gather( # starts the 4 tasks together and waits on all of them, forever
         run(books, on_message, resub=repair_q), # is connection A, the option books. We give the same queue to connection A, so its worker takes out what the detector puts in
         run(others, on_message), # is connectrion B: trades, perp, index
         clock(health), # is the timer
+        refresh(books, repair_q) 
     )
 
 if __name__ == "__main__":

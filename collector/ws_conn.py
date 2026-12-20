@@ -57,6 +57,7 @@ async def resub_worker(ws, queue): # helper that lives next to one connection an
             }
             await ws.send(json.dumps(request)) # sends it
         print(time.strftime("%H:%M:%S"), f"repair: re-subscribed {channel}") # so we can see each repair live
+        await asyncio.sleep(0.2) # at most 5 repairs per second, so 24 new options at 08:00 cant burst 48b requests at Deribit at once
 
 async def run(channels, on_message, resub=None):   # Connect, subscribe, pass every message to on_message. Reconnect forever. on_message is a callback: whatever function we pass in gets called for every message. resub=None is a new optional input: the queue. Connection B gets no queue, because it has no option books
 
