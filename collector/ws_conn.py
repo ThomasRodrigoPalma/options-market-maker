@@ -5,7 +5,7 @@ import orjson
 from pathlib import Path
 from websockets.asyncio.client  import connect  # Opens the websocket line
 from websockets.exceptions import ConnectionClosed, InvalidHandshake # The Error raised when the line dies
-from config import WS_URL, DATA_DIR # Deribit address from config.py
+from config import WS_URL, DATA_DIR, KEY_PREFIX # Deribit address from config.py: Deribit address, data folder, and which key to use
 
 BATCH = 50
 HEARTBEAT_S = 10
@@ -20,6 +20,33 @@ def log_event(conn, kind, detail=""): # Saves one event. conn is "A" or "B", kin
         f.write(orjson.dumps(rec) + b"\n") # writes one JSON per line
     print(time.strftime("%H:%M:%S"), f"event: {conn} {kind} {detail}") # we show it live too
 
+def load_env(path=".env"): # reads the .env file and retuens its lines as a dict {name: value}
+
+    env = {} 
+    for line in Path(path).read_text().splitlines(): # Path(...).read_text() reads the whole file as one text; .splitlines() cuts it into a list of lines
+        line = line.strip() # .strip() removes spaces and the invisible newline at both ends
+        if line and not line.startswith("#") and "=" in line: # skip empty lines, comment lines, and lines without =
+            key, value = line.split("=", 1) # cuts the text at the first =
+            env[key] = value # store it
+    return env # give finished dict back
+
+async def login(ws): # logs this websocket connection in with our API key; async because it waits for Deribit's answer
+
+    env = load_env() # get the keys from .env
+    request = { # the login message, in Deribit's JSON-RPC format (same shape as subscribe/heartbeat)
+        "jsonrpc": "2.0",  # protocol version Deribit expects in every request
+        "id": 1,  # our number for this request, so we can recognise the reply
+        "method": "public/auth",  # Deribit's login method
+        "params": {"grant_type": "client_credentials",  # "I'm logging in with an API key (client id + secret)"
+                   "client_id": env[f"{KEY_PREFIX}_CLIENT_ID"],  # f-string builds the name: KEY_PREFIX "DERIBIT_TEST" → "DERIBIT_TEST_CLIENT_ID", then we look it up in env
+                   "client_secret": env[f"{KEY_PREFIX}_CLIENT_SECRET"]},  # same for the secret
+    }
+    await ws.send(json.dumps(request)) # json.dumps turns the dict into text; ws.send sends it down the websocket
+    reply = json.loads(await ws.recv()) # ws.recv() waits for the next message(Deribit's answer); json.loads turns the text back into a dict
+    if "error" in reply: # Deribit puts an "error" key in the reply when the login is refused (wrong key, etc...)
+        raise RuntimeError(f"login failed: {reply['error']}") # raise = stop the program on purpose with this message; a wrong key must never fail silently
+    print(time.strftime("%H:%M:%S"), "logged in, scope:", reply["result"]["scope"]) # time.strftime formats the current time as HH:MM:SS; shows what the key can do (account:read)
+
 
 async def subscribe(ws, channels):     # Subscribe to all channels, one BATCH at a time, pausing between requests
 
@@ -28,7 +55,7 @@ async def subscribe(ws, channels):     # Subscribe to all channels, one BATCH at
         request = {
             "jsonrpc": "2.0",
             "id": 100 + n,                             # a different id per batch starting at 100 so ids are apart from the heartbeat ones
-            "method": "public/subscribe",
+            "method": "private/subscribe", # the logged-in version of subscribe; raw channels need it
             "params": {"channels": chunk},
         }
         await ws.send(json.dumps(request)) # From dict to text and then we send it
@@ -59,7 +86,7 @@ async def resub_worker(ws, queue): # helper that lives next to one connection an
     while True: # keeps going as long as the connection lives
         channel = await queue.get() # waits until a channel name is in the queue
         n += 1 # one more repair
-        for method in ("public/unsubscribe", "public/subscribe"): # we send 2 requests: first unsubscribe, then subscribe
+        for method in ("private/unsubscribe", "private/subscribe"): # we send 2 requests: first unsubscribe, then subscribe. repairs must use the logged-in version too, or a raw book couldnt be repaired
             request = {                  # we build the same kind of request as in subscribe(), but with just one channel
                 "jsonrpc": "2.0",
                 "id": 5000 + n,
@@ -76,6 +103,7 @@ async def run(channels, on_message, resub=None, name="?"):   # Connect, subscrib
     while True: # Loop forever. Each round = one connection attempt.
         try: # Run this, but if one of the errors happens, dont crash, jump to except (ConnectionClosed = the line was open and then died, InvalidHandshake = Deribit refused to open the line, OSError = network-level problems)
             async with connect(WS_URL, max_size=None) as ws: # We use connect() to open the line and ws is the open connection. async with = when this block ends, connection is closed cleanly. library rejects by default messages bigger than 1 MB, so we remove that limit
+                await login(ws) # log in first, on every (re)connect, because raw channels need it
                 await set_heartbeat(ws) 
                 await subscribe(ws, channels)
                 print(time.strftime("%H:%M:%S"), f"connected, {len(channels)} channels") # Current time as text, so we can see exactly when it connected or dropped
