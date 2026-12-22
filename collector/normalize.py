@@ -23,6 +23,20 @@ TRADES_SCHEMA = pa.schema([ # starts the list. The schema is the list of columns
     ("combo_id", pa.string()),
 ])
 
+BOOK_SCHEMA = pa.schema([
+    ("line_no", pa.int64()),
+    ("ts_ms", pa.int64()),
+    ("recv_ns", pa.int64()),
+    ("instrument", pa.string()),
+    ("type", pa.string()),
+    ("change_id", pa.int64()),
+    ("prev_change_id", pa.int64()),
+    ("side", pa.string()),
+    ("action", pa.string()),
+    ("price", pa.float64()),
+    ("size", pa.float64()),
+])
+
 def read_messages(path): # opens one file and hands over its messages one at a time
 
     with open(path, "rb") as f: # opens the file and calls it f. rb = read bytes. with closes it automatically at the end, even after an error
@@ -60,17 +74,65 @@ def parse_trades(path): # goes through the messages, keeps only trades, and retu
             })
     return rows # gives back the finished table.
 
+def parse_book(path): # goes through the messages and hands over one row per price level edit
+
+    for line_no, recv_ns, msg in read_messages(path): # goes through every message
+        if msg.get("method") != "subscription": # if this is not market data
+            continue
+        params = msg["params"] # shortcut to the useful part
+        if not params["channel"].startswith("book."): # if this is not an order book
+            continue
+        d = params["data"] # is a shortcut to the book data. Here its one dict, not a list as with trades
+        levels = [("bid", *level) for level in d["bids"]] # makes a list with one item per bid. *level unpacks ["new", 0.05, 1.0], so we get ("bid", "new", 0.05, 1.0)
+        levels += [("ask", *level) for level in d["asks"]] # does the same for asks. += adds them tot he end of the same list
+        if not levels: # did this message have no bids and no asks at all
+            levels = [(None, None, None, None)] # then keep one empty row. Otherwise the message would vanish, and its change_id would look like a gap later
+        for side, action, price, size in levels: #goes through the edits, unpacking the 4 values
+            yield { # hands over one row, then pauses. We use yield instead of a big list so the rows never pile up in memory
+                "line_no": line_no,
+                "ts_ms": d["timestamp"],
+                "recv_ns": recv_ns,
+                "instrument": d["instrument_name"],
+                "type": d["type"], # snapshot or change
+                "change_id": d["change_id"], # this version
+                "prev_change_id": d.get("prev_change_id"), # the version before
+                "side": side, # bid or ask
+                "action": action, # new, change or delete
+                "price": price, # the price
+                "size": size, # the size
+            } # we close the row
+
 def save_parquet(rows, schema, out_path): # takes the rows, the column types and where to save
 
     out_path.parent.mkdir(parents=True, exist_ok=True) # .parent is the folder, and mkdir creates it. parents=True also creates missing folders above it, and exist_ok=True means no error if it already exists
     table = pa.Table.from_pylist(rows, schema=schema) # turns the list of dictionaries into a table with those types
     pq.write_table(table, out_path, compression="zstd") # writes it to disk, compressed
 
-if __name__ == "__main__":
-    path = Path(sys.argv[1]) # turns the text we typed in terminal into a path object
-    day = path.parent.name # is the folder's name: 2026-12-20
-    hour = path.name[:2] #is the first 2 characters of the file name: e.g. 13
-    trades = parse_trades(path) # gets the trades
-    out_path = Path("data/clean") / day / f"trades_{hour}.parquet" # builds the path. / joins folders, and the f-string inserts the hour
-    save_parquet(trades, TRADES_SCHEMA, out_path) # saves the file
-    print("trades:", len(trades), "->", out_path) # shows the count and where it went
+def save_in_batches(rows, schema, out_path, batch_size=200_000): # writes rows to disk in groups, so memory stays small
+
+    out_path.parent.mkdir(parents=True, exist_ok=True) # we create the folder if its missing
+    total = 0 # counts all the rows written
+    batch = [] # the current group, empty at first
+    with pq.ParquetWriter(out_path, schema, compression="zstd") as writer: # opens a Parquet file we can add to several times. with closes it at the end. Here it really matters: an unclosed Parquet file cant be read
+        for row in rows: # takes rows from parse_book one at a time
+            batch.append(row) # puts the row in the group
+            if len(batch) == batch_size: # asks if the group is full
+                writer.write_table(pa.Table.from_pylist(batch, schema=schema)) # turns the group into a table and writes it
+                total += len(batch) # adds to the count
+                batch = [] # starts a new empty group, which frees the memory
+        if batch: # after the loop, are there raws left over? (last group is rarely exactly full)
+            writer.write_table(pa.Table.from_pylist(batch, schema=schema)) # writes them too
+            total += len(batch) #counts them
+    return total # gives back how many rows were writen
+
+if __name__ == "__main__": 
+    for arg in sys.argv[1:]: # loops over every file name we typed. [1:] skips item 0, which is the script itself
+        path = Path(arg) # turns this file name (text) into a path object
+        day = path.parent.name # the folder name: 2026-12-20
+        hour = path.name[:2] # the first 2 characters of the file name: e.g. 07
+        out_dir = Path("data/clean") / day # the folder for the results
+
+        trades = parse_trades(path) # gets this hour's trades
+        save_parquet(trades, TRADES_SCHEMA, out_dir / f"trades_{hour}.parquet") # saves them in one go, because there are few
+        n = save_in_batches(parse_book(path), BOOK_SCHEMA, out_dir / f"book_{hour}.parquet") # parse_book produces rows and save_in_batches writes them in groups. n is how many rows were written
+        print(day, hour, "trades:", len(trades), "book rows:", n) # one line per finished hour, so we can see the progress
