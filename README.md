@@ -6,7 +6,7 @@ I'm building a simple options market maker on Deribit (BTC options) from scratch
 
 ## Stack
 - Python: data collection, pricing, simulation
-- SQL (SQLite): storing market data
+- SQL (SQLite, DuckDB) and Parquet: storing and querying market data
 - C/C++: fast pricing engine
 - Git/GitHub: version control
 
@@ -26,8 +26,11 @@ I'm building a simple options market maker on Deribit (BTC options) from scratch
   - [x] hourly compressed raw files with nanosecond receive timestamps
   - [x] order-book gap detection (change_id chain)
   - [x] health report every minute with a "feed went silent" alarm
-  - [x] main collector: all ~1,000 BTC option books + option trades + perp book + index, on two connections
-  - [ ] gap repair, daily instrument refresh, 2-week run on a VPS
+  - [x] main collector: all BTC option and futures books, trades, mark prices and index, on two connections
+  - [x] automatic gap repair by re-subscribing to the broken book
+  - [x] live instrument refresh: new listings and expiries picked up without a restart
+  - [x] conversion to Parquet and data validation
+  - [ ] 2-week run on a VPS
 - [ ] **3b. Simulator v2** — event-driven: queue position, latency, fills from real trades
 - [ ] **5. Speed** — pricer rewritten in C++
 - [ ] **6. Paper trading** — Deribit testnet
@@ -49,4 +52,15 @@ Done so far (`collector/`):
 - **peek.py**: reads a file back to check what was saved (222 written = 222 read in testing)
 - **gaps.py**: checks the `change_id` chain of every order book and logs any missing update; tested with a faked gap (caught) and live data (0 gaps)
 
-The websocket collector now records the whole Deribit BTC options market (~40–120 messages/s, 0 gaps in first tests). Next: gap repair and daily instrument refresh, a 2-week run, then multi-strike quoting with portfolio vega.
+- **main.py**: runs everything together, repairs broken books and follows new listings and expiries
+- **instruments.py**: fetches the live options and futures, and saves their rules (tick size, fees, minimum size) every day
+- **health.py**: prints a report every minute and warns if the feed goes silent
+- **normalize.py**: converts the raw files into Parquet tables of trades and book updates
+- **validate.py**, **sim/check_book.py**, **sim/check_trades.py**: check the recorded data
+
+Validation on one day of recorded data:
+- 5.6M order book messages, 0 breaks in the `change_id` chain
+- 0 crossed books after rebuilding every order book
+- 84% of 1,808 trades happened exactly at the best price of the rebuilt book
+
+Next: a 2-week run on a VPS, then an event-driven simulator on that data.
