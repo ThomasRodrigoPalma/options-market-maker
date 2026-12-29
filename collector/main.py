@@ -3,7 +3,7 @@
 import asyncio
 import time
 from config import CURRENCY, BOOK_INTERVAL
-from instruments import fetch_options, fetch_futures
+from instruments import fetch_options, fetch_futures, save_instruments
 from ws_conn import run, log_event
 from writer import Writer
 from gaps import GapDetector
@@ -13,6 +13,7 @@ def build_channels(): # Ask Deribit for today's live BTC options and futures and
 
     options = fetch_options() # one dict per different option
     futures = fetch_futures()
+    save_instruments(options + futures) # saves the list each time we built the channels
     names = [i["instrument_name"] for i in options + futures] # For each option and future dictionary i, we take its name. We make a list with all the names. options + futures joins 2 lists
     books = [f"book.{n}.{BOOK_INTERVAL}" for n in names] # We turn each name into a channel name. These go to connection A. Deribit wants the format book.NAME.SPEED
     others = [                                           # Starts the list for connection B
