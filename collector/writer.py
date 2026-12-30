@@ -20,16 +20,20 @@ class Writer: # Callback that appends each message to an hourly .json.zst file. 
         t = datetime.fromtimestamp(recv_ns / 1e9, tz=timezone.utc) # nanoseconds to datetime in UTC
         return t.strftime("%Y-%m-%d/%H")  # datetime to text like "2026-12-18/17"
 
-    def _open(self, hour): # Close the current file (if any) and open the file for this hour and continue the file for that hour, ready to write compressed data into
+    def _open(self, hour): # opens the file for this hour
 
-        self.close() # Before opening a new file, close the old one
-        path = self.base_dir / f"{hour}.jsonl.zst" # Pth's / joins the pieces: data/raw/2026-12-18/. It builds the new file name
-        path.parent.mkdir(parents=True, exist_ok=True) # Create the day's folder if it doesnt exist yet
-        self.raw_file = open(path, "ab") # Open the file to add bytes at the end, never erasing what's there. ab = append binary
-        self.zfile = self.cctx.stream_writer(self.raw_file) # Put a "compress before saving" layer on top of the file
-        self.hour = hour # Remember which hour this file is for
-        self.count = 0 # Start counting messages from 0 for this new file
-        print(f"writer: now writing {path}") # We show in terminal which file it's writing for
+        self.close() # we close the previous file, if there was one
+        path = self.base_dir / f"{hour}.jsonl.zst" # the normal name
+        path.parent.mkdir(parents=True, exist_ok=True) # create the day's folder if it doesnt exist
+        part = 1 # the normal name counts as part 1
+        while path.exists(): # as long as the name is taken
+            part += 1 # go to the next number
+            path = self.base_dir / f"{hour}_{part}.jsonl.zst" # and we try that name
+        self.raw_file = open(path, "ab") # open the file
+        self.zfile = self.cctx.stream_writer(self.raw_file) # put the compressor on top of it
+        self.hour = hour # remember which hour it's for
+        self.count = 0 # start counting its messages from 0
+        print(f"writer: now writing {path}") # show the name on the screen
 
     # write and close are like the menu: They are the public methods that other code is meant to call. ws_conn calls writer.write(...), and main.py calls writer.close() when stopping
     # _hour_key and _open are like the kitchen: They are internal helpers that only the class itself uses, inside write
