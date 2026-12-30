@@ -4,6 +4,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 import orjson
 from config import DATA_DIR
+from alert import send_alert # our function that sends a message to the phone
+
+ALERT_AFTER_NS = 90 * 1_000_000_000 # 90s in ns: how long to wait before the alarm
+REPEAT_NS = 300 * 1_000_000_000 # 5mins in ns: how often to repeat it
+BURST = 10 # how many alerts to send quickly at the start
+BURST_NS = 4 * 1_000_000_000 # 4s in ns: the wait between those quick alerts
 
 class Health: # We define a class because we must remember counts between messages
 
@@ -15,6 +21,9 @@ class Health: # We define a class because we must remember counts between messag
         self.every_ns = every_s * 1_000_000_000 # Converts the interval from seconds to nanoseconds, because all of our timestamps are in nanoseconds
         self.last_report_ns = time.time_ns() # starts the clock, so the first minute begins now
         self.last_msg_ns = None # Will hold the arrival time of the newest message. It stays None until the first one comes in
+        self.last_seen = {"order books": time.time_ns(), "index": time.time_ns()} # when each one last arrived. Both start at "now"
+        self.last_alert_ns = None # when we last sent an alarm. None means there's no problem
+        self.alerts_sent = 0 # how many times we've rung for this problem
         self._reset() # Sets all the per-minute counters to 0. It is the following method we have written
 
     def _reset(self): # Internal helper that zeroes the counters for a new minute. We call it from __init__ and again after each report
@@ -32,13 +41,31 @@ class Health: # We define a class because we must remember counts between messag
         self.last_msg_ns = recv_ns # Remembers when the newest message arrived (used later for the "silent" alarm)
         if '"book.' in raw: # We check if there is a book message 
             self.book += 1 # We count it as a book message
+            self.last_seen["order books"] = recv_ns # an order book just arrived, so remember
         elif '"trades.' in raw: # We check if there is a trade message instead
             self.trades += 1 # We count it as a trade
         else:
             self.other += 1
+            if '"deribit_price_index.' in raw: #is it the index price?
+                self.last_seen["index"] = recv_ns # yes, so remember the time
+
+    def check_feeds(self, now_ns): # rings the phone if the order books or the index have stopped. A function that looks at the clock every 5s and asks "how long since I last saw each one?"
+
+        quiet = [name for name, seen_ns in self.last_seen.items() if now_ns - seen_ns > ALERT_AFTER_NS] # names the ones that have been quiet for 90s
+        if quiet: # is there at least one?
+            wait_ns = REPEAT_NS if self.alerts_sent > 0 and self.alerts_sent % BURST == 0 else BURST_NS # after every 10 alerts, wait 5mins. Otherwise, wait 4s
+            if self.last_alert_ns is None or now_ns - self.last_alert_ns >= wait_ns: # first alarm, or have we waited long enough?
+                send_alert(f"No data for over 90s: {', '.join(quiet)}", urgent=True) # ring the phone and say which one
+                self.last_alert_ns = now_ns # remember when we rang
+                self.alerts_sent += 1 # count one more
+        elif self.last_alert_ns is not None: # all is fine now, but had we rung before?
+            send_alert("Data is back") # a normal message: the problem is over
+            self.last_alert_ns = None # no problem anymore
+            self.alerts_sent = 0 # start from 0, so the next problem also gets 10 quickly alerts
         
     def tick(self, now_ns): # We implement a clock check. The timer task will call it every 5 seconds with the current time, whether messages came in or not
 
+        self.check_feeds(now_ns) # check the alarm every 5 seconds
         if now_ns - self.last_report_ns >= self.every_ns: # we ask if a minute has passed
             self._report(now_ns) # We print the line and save
 
