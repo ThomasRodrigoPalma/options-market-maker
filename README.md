@@ -30,6 +30,8 @@ I'm building a simple options market maker on Deribit (BTC options) from scratch
   - [x] automatic gap repair by re-subscribing to the broken book
   - [x] live instrument refresh: new listings and expiries picked up without a restart
   - [x] conversion to Parquet and data validation
+  - [x] phone alerts: data stops, collector crashes, or the whole server goes down
+  - [x] deployed on a London VPS with systemd: restarts by itself after a crash or a reboot
   - [ ] 2-week run on a VPS
 - [ ] **3b. Simulator v2** — event-driven: queue position, latency, fills from real trades
 - [ ] **5. Speed** — pricer rewritten in C++
@@ -55,6 +57,7 @@ Done so far (`collector/`):
 - **main.py**: runs everything together, repairs broken books and follows new listings and expiries
 - **instruments.py**: fetches the live options and futures, and saves their rules (tick size, fees, minimum size) every day
 - **health.py**: prints a report every minute and warns if the feed goes silent
+- **alert.py**: sends phone alerts through ntfy, and pings healthchecks.io every minute so that a dead server is noticed too
 - **normalize.py**: converts the raw files into Parquet tables of trades and book updates
 - **validate.py**, **sim/check_book.py**, **sim/check_trades.py**: check the recorded data
 
@@ -63,4 +66,9 @@ Validation on one day of recorded data:
 - 0 crossed books after rebuilding every order book
 - 84% of 1,808 trades happened exactly at the best price of the rebuilt book
 
-Next: a 2-week run on a VPS, then an event-driven simulator on that data.
+Running on a server (London VPS, Ubuntu, systemd):
+- Round trip to Deribit: 5.7 ms median, down from 49 ms from home
+- Killed on purpose (SIGKILL): this showed that a crash made the rest of that hour's file unreadable. Fixed by starting a new file after every restart; the next kill test lost only about 40 seconds
+- Rebooted on purpose: recording again without anyone logging in
+
+Next: a 24-hour rehearsal and a 2-week run on the server, then an event-driven simulator on that data.
