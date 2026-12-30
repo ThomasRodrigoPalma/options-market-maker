@@ -8,6 +8,7 @@ from ws_conn import run, log_event
 from writer import Writer
 from gaps import GapDetector
 from health import Health
+from alert import send_alert # our function that sends a message to the phone
 
 def build_channels(): # Ask Deribit for today's live BTC options and futures and turns them into 2 lists of channels to subscribe to: every option's and futures order book for connection A, and option trades, the mark price and the BTC index for connection B
 
@@ -89,6 +90,9 @@ if __name__ == "__main__":
         asyncio.run(main(writer)) # we start the event loop and runs the whole collector until something stops it
     except KeyboardInterrupt:
         print("stopped by user")
+    except Exception as e: # an other error: the collector has crashed
+        send_alert(f"Collector crashed: {type(e).__name__}: {e}", urgent=True) # we ring the phone and say why
+        raise # let the error continue, so we see all its details in the terminal
     finally:
         log_event("all", "stopped") # is inside finally, so its written on Ctrl+C and on a crash. A stop with no matching "stopped" line in the morning means the PC itself died (power, sleep, Windows Update) 
         writer.close() # flushes and closes the current .zst file. Without it, the last few seconds are lost and the file cant be fully read back (zstd needs its end maker)
