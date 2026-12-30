@@ -43,6 +43,8 @@ def read_messages(path): # opens one file and hands over its messages one at a t
         reader = zstd.ZstdDecompressor().stream_reader(f, read_across_frames=True) # ZstdDecompressor() creates the decompressor machine. stream_reader(f, ...) connects it to the file and decompresses a bit at a time, to save memory. read_across_frames=True: each time the collector starts, it adds a new compressed piece. This says to read them all, not on,y the frist.
         text = io.TextIOWrapper(reader, encoding="utf-8") # turns bytes into text you can read line by line. 
         for line_no, line in enumerate(text): # we loop over the lines. enumerate adds a counter, so we get (0, first line), (1, second line)...
+            if not line.endswith("\n"): # no line break at the end? then this message is cut off
+                break # stop reading here: there's nothing good after it
             rec = orjson.loads(line) # turns the line of text into a dictionary with 2 keys: recv_ns and raw
             yield line_no, rec["recv_ns"], orjson.loads(rec["raw"]) # we hand over 3 things: the line number, the time received, and Deribit's message. raw is still text, thats why it needs its own load. yield is like return, but the function pauses and continues from there next time
 

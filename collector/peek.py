@@ -11,6 +11,8 @@ with open(path, "rb") as f:                  # open the file for reading bytes; 
     lines = io.TextIOWrapper(reader, encoding="utf-8")  # turn the decompressed bytes into text we can read line by line
     n = 0                                    # counter of messages read
     for line in lines:                       # go through the file one line (= one message) at a time
+        if not line.endswith("\n"): # is it cut off?
+            break # stop reading here
         rec = orjson.loads(line)             # the line's text -> dict {"recv_ns": ..., "raw": "..."}
         if n < 3:                            # only for the first 3 messages...
             print(rec["recv_ns"], rec["raw"][:100])  # ...show arrival time + first 100 characters of the message
