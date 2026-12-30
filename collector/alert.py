@@ -4,6 +4,7 @@ from urllib.request import Request, urlopen # 2 tools to talk to websites. Reque
 from ws_conn import load_env # our own function that reads
 
 TOPIC = load_env().get("NTFY_TOPIC") # load_env() gives a dict and get takes out our topic name. If it isnt there it gives None instead of error. why from .env: this goes to GitHub, so the secret name cant be written in it
+HEALTHCHECK_URL = load_env().get("HEALTHCHECK_URL") # we get the secret address of our check, or None if its not in .env
 
 # post is going to send the mesage
 def post(text, urgent): # It receives the message and whether its urgent (True or False)
@@ -26,6 +27,21 @@ def send_alert(text, urgent=False): # This is the buttom we will press. The func
         print("alert not sent: NTFY_TOPIC is missing in .env") # we say what the problem is
         return # we stop here because there is nowhere to send it: we leave the function
     threading.Thread(target=post, args=(text, urgent)).start() # Runs post in the background: target=post is which function to run; args(text, urgent) is what to give; .start() is "go". why: without this, a slow internet connection could freeze for 10s, and it wouldnt read any prices. Its like a waiter who gives the order to the kitchen and keeps serving tables
+
+def ping(): # visits our secret address, so the website knows we're alive
+
+    try: # it may fail, for example without internet
+        with urlopen(HEALTHCHECK_URL, timeout=10): # visit it, and give up after 10s
+            pass # nothing else to do: the visit is the message
+    except Exception as e: # if it fails
+        print("ping failed:", type(e).__name__) # we show the error, but we never stop the collector
+
+def send_alive(): # the function health.py will use
+
+    if not HEALTHCHECK_URL: # no address in .env?
+        return # then thre's nowhere to go
+    threading.Thread(target=ping).start() # do the visit in the background, so the recording doesnt wait
+
 
 if __name__ == "__main__":
 

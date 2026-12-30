@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import orjson
 from config import DATA_DIR
-from alert import send_alert # our function that sends a message to the phone
+from alert import send_alert, send_alive # our function that sends a message to the phone. CHANGE: we also import send_alive
 
 ALERT_AFTER_NS = 90 * 1_000_000_000 # 90s in ns: how long to wait before the alarm
 REPEAT_NS = 300 * 1_000_000_000 # 5mins in ns: how often to repeat it
@@ -100,6 +100,8 @@ class Health: # We define a class because we must remember counts between messag
 
         self._reset() # zeroes the counter for the next minute
         self.last_report_ns = now_ns # starts the next minute's clock from now
+        if self.last_alert_ns is None: # is there no problem with the data right now?
+            send_alive() # then tell the website that all is well
 
 if __name__ == "__main__":                       # run this test only when health.py is started directly, not when imported
     import asyncio                               # needed to run the async run() loop from ws_conn
