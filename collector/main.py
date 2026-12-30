@@ -45,7 +45,7 @@ async def refresh(books, repair_q, wake, every_s=600, pause_s=30): # Every 10 mi
         try: 
             new_books, _ = await asyncio.to_thread(build_channels) # calls our build_channels() in a separate thread. It uses urlopen, a normal blocking function, and if it ran directly, all books would freeze while it waited for the reply. to_thread lets the connections keep receiving meanwhile. new_books, _ = ... keeps the book list and ignores the "others" list (_ means I dont need this)
         except Exception as e:
-            print(time.strftime("%H:%M:%S"), f"refresh failed: {type(e).__name__}: {e}")
+            print(time.strftime("%H:%M:%S UTC", time.gmtime()), f"refresh failed: {type(e).__name__}: {e}")
             continue # skips this round and tries again in 10 mins. A failed refresh must never kill the collector
         added = sorted(set(new_books) - set(books)) # newly listed options (in the new list but not in ours)
         removed = set(books) - set(new_books) # expired options (in our list but not in the new list)
@@ -53,7 +53,7 @@ async def refresh(books, repair_q, wake, every_s=600, pause_s=30): # Every 10 mi
             repair_q.put_nowait(ch) # drops it in the queue, so connection A's worker subscribes to it and gets its snapshot
         books[:] = new_books # replaces the contents of the list, not the list itself. run(books, ...) holds a reference to this same list object, so its next reconnect automatically uses the updated channels. A plain books = new_books would only change our local name, and run would never see it
         if added or removed: # prints only when something changed, so it doesnt spam every 10 minutes
-            print(time.strftime("%H:%M:%S"),
+            print(time.strftime("%H:%M:%S UTC", time.gmtime()),
                   f"refresh: +{len(added)} new, -{len(removed)} expired, now {len(books)} books")
 
 
