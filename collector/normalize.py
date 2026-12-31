@@ -131,7 +131,7 @@ if __name__ == "__main__":
     for arg in sys.argv[1:]: # loops over every file name we typed. [1:] skips item 0, which is the script itself
         path = Path(arg) # turns this file name (text) into a path object
         day = path.parent.name # the folder name: 2026-12-20
-        hour = path.name[:2] # the first 2 characters of the file name: e.g. 07
+        hour = path.name.removesuffix(".jsonl.zst") # the file name without its ending: 15 or 15_2
         out_dir = Path("data/clean") / day # the folder for the results
 
         trades = parse_trades(path) # gets this hour's trades
