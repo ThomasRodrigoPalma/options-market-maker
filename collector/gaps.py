@@ -10,6 +10,7 @@ class GapDetector: # Start the blueprint of our checker
         self.log_path = Path(base_dir) / "gaps.jsonl" # Remember where the gap log goes: data/raw/gaps.json
         self.log_path.parent.mkdir(parents=True, exist_ok=True) # create data/raw/ if it does not exist
         self.last_id = {} # empty dict: instrument and its last change_id
+        self.fresh = set() # books whose last message was a full copy
         self.checked = 0 # counter of book messages that have been checked
         self.gaps = 0 # Gaps found so far
         self.no_snapshot = 0 # Changes that came before any snapshot
@@ -28,14 +29,19 @@ class GapDetector: # Start the blueprint of our checker
 
         if data["type"] == "snapshot": # a full book: the chain restarts here (after every subscribe and every reconnect)
             self.last_id[name] = data["change_id"] # store (or overwrite) the value for that key in the dict
+            self.fresh.add(name) # 🆕 this book has just had a full copy
             return # done with a snapshot, nothing to compare
 
         prev = data["prev_change_id"] # what this change says came right before it
         last = self.last_id.get(name) # .get = look up the key, but return None instead of crashing if it isnt there
+        first = name in self.fresh # true if this is the first change after a copy
+        self.fresh.discard(name) # we take it out: the next change wont be the first
  
         if last is None: # we have never seen a snapshot for this book, so we cannot compare
             self.no_snapshot += 1 
             self._log("no_snapshot", name, None, prev, recv_ns)
+        elif first and prev <= last <= data["change_id"]: # first change, and the copy falls in between?
+            pass # all fine, we do nothing
         elif prev != last: # Else if the ids dont match, so gap: count and log it
             self.gaps += 1
             self._log("gap", name, last, prev, recv_ns)
