@@ -10,14 +10,16 @@ WITH messages AS (
 ),
 chained AS (
     SELECT *,
-        lag(change_id) OVER (PARTITION BY instrument ORDER BY filename, line_no) AS last_id
+        lag(change_id) OVER (PARTITION BY instrument ORDER BY filename, line_no) AS last_id,
+        lag(type) OVER (PARTITION BY instrument ORDER BY filename, line_no) AS last_type
     FROM messages
 )
 SELECT
     count(*) AS messages,
     count(*) FILTER (WHERE type = 'snapshot') AS snapshots,
     count(*) FILTER (WHERE type = 'change' AND last_id IS NULL) AS no_start,
-    count(*) FILTER (WHERE type = 'change' AND prev_change_id != last_id) AS broken
+    count(*) FILTER (WHERE type = 'change' AND prev_change_id != last_id
+        AND NOT (last_type = 'snapshot' AND prev_change_id <= last_id AND last_id <= change_id)) AS broken
 FROM chained
 """
 
